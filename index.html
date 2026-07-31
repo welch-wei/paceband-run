@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PaceBand · 跑步配速带生成器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --accent:#10b981; --accent-dark:#059669; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    .pace-btn { transition: all .15s ease; }
+    .pace-btn.active { background: var(--accent); color:#fff; border-color:var(--accent); }
+    .split-row:nth-child(even){ background:#f8fafc; }
+    @media print {
+      @page { size: A4 portrait; margin: 12mm; }
+      body { background:#fff; color:#000; }
+      .no-print { display:none !important; }
+      .print-only { display:block !important; }
+      .print-card { box-shadow:none; border:1px solid #ddd; }
+      a { text-decoration:none; color:#000; }
+    }
+    .print-only { display:none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <div class="max-w-3xl mx-auto px-4 py-8">
+    <header class="text-center mb-8 no-print">
+      <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500 text-white text-3xl mb-3 shadow-lg">🏃</div>
+      <h1 class="text-3xl font-extrabold tracking-tight">PaceBand</h1>
+      <p class="text-slate-500 mt-1">为你的下一场比赛生成精准配速表</p>
+    </header>
+
+    <section id="form" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-6 no-print">
+      <div class="mb-5">
+        <label class="block text-sm font-semibold text-slate-700 mb-2">比赛距离</label>
+        <div class="grid grid-cols-3 sm:grid-cols-5 gap-2" id="distance-btns">
+          <button data-d="5" class="pace-btn border border-slate-200 rounded-xl py-2 text-sm font-medium hover:border-emerald-400">5 km</button>
+          <button data-d="10" class="pace-btn border border-slate-200 rounded-xl py-2 text-sm font-medium hover:border-emerald-400">10 km</button>
+          <button data-d="21.0975" class="pace-btn border border-slate-200 rounded-xl py-2 text-sm font-medium hover:border-emerald-400">半程</button>
+          <button data-d="42.195" class="pace-btn active border border-slate-200 rounded-xl py-2 text-sm font-medium hover:border-emerald-400">全程</button>
+          <button data-d="custom" class="pace-btn border border-slate-200 rounded-xl py-2 text-sm font-medium hover:border-emerald-400">自定义</button>
+        </div>
+        <div id="custom-wrap" class="hidden mt-3">
+          <input id="custom-km" type="number" step="0.1" min="0.1" placeholder="例如 8.5" class="w-full border border-slate-200 rounded-xl px-4 py-2 focus:outline-none focus:border-emerald-500">
+        </div>
+      </div>
+
+      <div class="mb-5">
+        <label class="block text-sm font-semibold text-slate-700 mb-2">目标完赛时间</label>
+        <div class="grid grid-cols-3 gap-3">
+          <div><label class="text-xs text-slate-400">小时</label><input id="h" type="number" min="0" value="3" class="w-full border border-slate-200 rounded-xl px-4 py-2 focus:outline-none focus:border-emerald-500"></div>
+          <div><label class="text-xs text-slate-400">分钟</label><input id="m" type="number" min="0" max="59" value="59" class="w-full border border-slate-200 rounded-xl px-4 py-2 focus:outline-none focus:border-emerald-500"></div>
+          <div><label class="text-xs text-slate-400">秒</label><input id="s" type="number" min="0" max="59" value="0" class="w-full border border-slate-200 rounded-xl px-4 py-2 focus:outline-none focus:border-emerald-500"></div>
+        </div>
+      </div>
+
+      <div class="mb-6">
+        <label class="block text-sm font-semibold text-slate-700 mb-2">配速策略</label>
+        <select id="strategy" class="w-full border border-slate-200 rounded-xl px-4 py-2 focus:outline-none focus:border-emerald-500 mb-3">
+          <option value="even">匀速跑</option>
+          <option value="negative">后程加速（负分段）</option>
+          <option value="positive">前程加速（正分段）</option>
+        </select>
+        <div id="split-control" class="hidden">
+          <div class="flex justify-between text-xs text-slate-500 mb-1"><span>轻微</span><span>强烈</span></div>
+          <input id="split-pct" type="range" min="1" max="10" value="3" class="w-full accent-emerald-500">
+          <p class="text-sm text-slate-600 mt-2">后半程比前半程快/慢 <span id="split-val" class="font-bold text-emerald-600">3</span>%</p>
+        </div>
+      </div>
+
+      <button id="generate" class="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl py-3 shadow-md transition">生成配速表</button>
+    </section>
+
+    <section id="result" class="hidden">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 print-card">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6 border-b border-slate-100 pb-4">
+          <div>
+            <h2 class="text-xl font-bold">配速表</h2>
+            <p class="text-slate-500 text-sm" id="race-title">全程马拉松 · 目标 3:59:00</p>
+          </div>
+          <div class="flex gap-2 no-print">
+            <button id="print-btn" class="bg-slate-800 hover:bg-slate-900 text-white text-sm font-semibold rounded-lg px-4 py-2">🖨 打印/保存 PDF</button>
+            <button id="new-btn" class="border border-slate-200 hover:border-slate-400 text-slate-700 text-sm font-semibold rounded-lg px-4 py-2">重新生成</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+          <div class="bg-slate-50 rounded-xl p-3 text-center"><div class="text-xs text-slate-500">平均配速</div><div id="avg-pace" class="text-xl font-bold text-emerald-600">5'40"/km</div></div>
+          <div class="bg-slate-50 rounded-xl p-3 text-center"><div class="text-xs text-slate-500">总距离</div><div id="total-km" class="text-xl font-bold">42.20 km</div></div>
+          <div class="bg-slate-50 rounded-xl p-3 text-center"><div class="text-xs text-slate-500">目标时间</div><div id="target-time" class="text-xl font-bold">3:59:00</div></div>
+          <div class="bg-slate-50 rounded-xl p-3 text-center"><div class="text-xs text-slate-500">半程时间</div><div id="half-time" class="text-xl font-bold">1:59:30</div></div>
+        </div>
+
+        <div class="overflow-hidden rounded-xl border border-slate-200">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-100 text-slate-600">
+              <tr>
+                <th class="py-2 px-3 text-left font-semibold">公里</th>
+                <th class="py-2 px-3 text-left font-semibold">单段用时</th>
+                <th class="py-2 px-3 text-left font-semibold">累计用时</th>
+                <th class="py-2 px-3 text-left font-semibold">分段配速</th>
+              </tr>
+            </thead>
+            <tbody id="splits-body" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+
+        <div class="mt-6 text-xs text-slate-400 text-center no-print"> PaceBand · 数据仅供参考，请结合自身状态与赛道条件调整</div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const fmtTime = (sec) => {
+      sec = Math.round(sec);
+      const h = Math.floor(sec/3600);
+      const m = Math.floor((sec%3600)/60);
+      const s = sec%60;
+      if (h>0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+      return `${m}:${String(s).padStart(2,'0')}`;
+    };
+    const fmtPace = (secPerKm) => {
+      if (!isFinite(secPerKm) || secPerKm<=0) return '-';
+      const m = Math.floor(secPerKm/60);
+      const s = Math.round(secPerKm%60);
+      return `${m}'${String(s).padStart(2,'0')}"`;
+    };
+
+    const $ = (sel) => document.querySelector(sel);
+    const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+    let distanceKm = 42.195;
+    const save = () => {
+      localStorage.setItem('paceband.last', JSON.stringify({
+        d: distanceKm, h: $('#h').value, m: $('#m').value, s: $('#s').value,
+        strategy: $('#strategy').value, split: $('#split-pct').value
+      }));
+    };
+    const load = () => {
+      try {
+        const data = JSON.parse(localStorage.getItem('paceband.last'));
+        if (!data) return;
+        distanceKm = data.d;
+        $('#h').value = data.h ?? 3; $('#m').value = data.m ?? 59; $('#s').value = data.s ?? 0;
+        $('#strategy').value = data.strategy ?? 'even';
+        $('#split-pct').value = data.split ?? 3;
+      } catch(e){}
+    };
+
+    const updateDistUI = () => {
+      $$('#distance-btns button').forEach(b => {
+        const isCustom = b.dataset.d === 'custom';
+        const match = isCustom ? distanceKm === parseFloat($('#custom-km').value || 0) : Math.abs(parseFloat(b.dataset.d) - distanceKm) < 0.001;
+        b.classList.toggle('active', match && !isCustom && distanceKm !== 'custom');
+      });
+      if (distanceKm === 'custom') {
+        $('#custom-wrap').classList.remove('hidden');
+      } else {
+        $('#custom-wrap').classList.add('hidden');
+        $('#custom-km').value = '';
+      }
+    };
+
+    $$('#distance-btns button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.d === 'custom') {
+          distanceKm = 'custom';
+          $('#custom-wrap').classList.remove('hidden');
+          $$('#distance-btns button').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          $('#custom-km').focus();
+        } else {
+          distanceKm = parseFloat(btn.dataset.d);
+          updateDistUI();
+        }
+      });
+    });
+    $('#custom-km').addEventListener('input', () => {
+      const v = parseFloat($('#custom-km').value);
+      if (v>0) distanceKm = v;
+    });
+
+    $('#strategy').addEventListener('change', () => {
+      const needs = $('#strategy').value !== 'even';
+      $('#split-control').classList.toggle('hidden', !needs);
+      $('#split-val').textContent = $('#split-pct').value;
+    });
+    $('#split-pct').addEventListener('input', () => $('#split-val').textContent = $('#split-pct').value);
+
+    function generate() {
+      let d = distanceKm === 'custom' ? parseFloat($('#custom-km').value || 0) : distanceKm;
+      if (!(d>0)) { alert('请输入有效距离'); return; }
+      const h = parseInt($('#h').value||0,10);
+      const m = parseInt($('#m').value||0,10);
+      const s = parseInt($('#s').value||0,10);
+      const totalSec = h*3600 + m*60 + s;
+      if (totalSec<=0) { alert('请输入目标时间'); return; }
+      const strategy = $('#strategy').value;
+      const splitPct = parseInt($('#split-pct').value||3,10)/100;
+
+      // calculate first/second half times
+      let t1, t2, pace1, pace2;
+      if (strategy === 'even') {
+        t1 = totalSec * ( (d/2) / d );
+        t2 = totalSec - t1;
+        pace1 = pace2 = totalSec / d;
+      } else if (strategy === 'negative') {
+        // second half faster by splitPct: t2 = t1/(1+splitPct)
+        t1 = totalSec * (1+splitPct) / (2+splitPct);
+        t2 = totalSec - t1;
+        pace1 = t1 / (d/2);
+        pace2 = t2 / (d/2);
+      } else { // positive
+        t1 = totalSec / (2+splitPct);
+        t2 = totalSec - t1;
+        pace1 = t1 / (d/2);
+        pace2 = t2 / (d/2);
+      }
+
+      const halfDist = d/2;
+      const rows = [];
+      let cum = 0;
+      const laps = Math.ceil(d);
+      for (let i=1; i<=laps; i++) {
+        const start = i-1;
+        const end = Math.min(i, d);
+        const lapD = end - start;
+        if (lapD <= 0) break;
+        let lapSec = 0;
+        if (strategy === 'even') {
+          lapSec = (totalSec/d) * lapD;
+        } else {
+          // split lap that crosses half line
+          if (end <= halfDist) {
+            lapSec = pace1 * lapD;
+          } else if (start >= halfDist) {
+            lapSec = pace2 * lapD;
+          } else {
+            const firstPart = halfDist - start;
+            const secondPart = end - halfDist;
+            lapSec = pace1*firstPart + pace2*secondPart;
+          }
+        }
+        cum += lapSec;
+        rows.push({ km: end, lapD, lapSec, cum, lapPace: lapSec/lapD });
+      }
+
+      // render
+      $('#race-title').textContent = `${d < 1 ? d.toFixed(2) : d.toFixed(d%1===0?0:2)} km · 目标 ${fmtTime(totalSec)} · ${$('#strategy option:checked').textContent}`;
+      $('#avg-pace').textContent = fmtPace(totalSec/d) + '/km';
+      $('#total-km').textContent = (d%1===0?d.toFixed(0):d.toFixed(2)) + ' km';
+      $('#target-time').textContent = fmtTime(totalSec);
+      $('#half-time').textContent = fmtTime(t1);
+
+      const tbody = $('#splits-body');
+      tbody.innerHTML = '';
+      rows.forEach((r, idx) => {
+        const tr = document.createElement('tr');
+        tr.className = 'split-row';
+        const label = r.lapD < 1 ? r.km.toFixed(2) : (r.km%1===0?r.km.toFixed(0):r.km.toFixed(2));
+        tr.innerHTML = `<td class="py-2 px-3 font-medium">${label} km</td>
+                        <td class="py-2 px-3 text-slate-600">${fmtTime(r.lapSec)}</td>
+                        <td class="py-2 px-3 font-semibold text-emerald-600">${fmtTime(r.cum)}</td>
+                        <td class="py-2 px-3 text-slate-600">${fmtPace(r.lapPace)}/km</td>`;
+        tbody.appendChild(tr);
+      });
+
+      $('#result').classList.remove('hidden');
+      save();
+      window.scrollTo({ top: $('#result').offsetTop - 20, behavior: 'smooth' });
+    }
+
+    $('#generate').addEventListener('click', generate);
+    $('#print-btn').addEventListener('click', () => window.print());
+    $('#new-btn').addEventListener('click', () => {
+      $('#result').classList.add('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    load();
+    updateDistUI();
+    $('#strategy').dispatchEvent(new Event('change'));
+  </script>
+</body>
+</html>
